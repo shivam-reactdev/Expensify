@@ -1,4 +1,6 @@
 const User = require('../models/User');
+const { OAuth2Client } = require('google-auth-library');
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const RefreshToken = require('../models/RefreshToken');
 const jwt = require('jsonwebtoken');
 const {
@@ -105,6 +107,82 @@ exports.login = async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+};
+
+
+// @desc    Authenticate with Google OAuth ID Token
+// @route   POST /api/auth/google
+exports.googleAuth = async (req, res, next) => {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({ success: false, message: 'Google credential token is required' });
+    }
+
+    // Verify Google ID Token
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+    const { sub: googleId, email, name, picture } = payload;
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Google account must have an email' });
+    }
+
+    let user = await User.findOne({ email: email.toLowerCase() });
+
+    if (user) {
+      // If user exists without googleId, link it
+      if (!user.googleId) {
+        user.googleId = googleId;
+        user.authProvider = user.authProvider === 'email' ? 'both' : 'google';
+        if (!user.avatar) user.avatar = picture;
+        await user.save();
+      }
+    } else {
+      // Create new user via Google
+      user = await User.create({
+        name: name || 'Google User',
+        email: email.toLowerCase(),
+        googleId,
+        avatar: picture || '',
+        authProvider: 'google',
+        isEmailVerified: true,
+        currency: 'INR',
+      });
+    }
+
+    const accessToken = generateAccessToken(user._id);
+    const refreshToken = generateRefreshToken(user._id);
+
+    await storeRefreshToken(user._id, refreshToken, req.headers['user-agent']);
+    setRefreshTokenCookie(res, refreshToken);
+
+    res.status(200).json({
+      success: true,
+      message: 'Google login successful',
+      data: {
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          currency: user.currency,
+          country: user.country,
+          avatar: user.avatar,
+        },
+        accessToken,
+      },
+    });
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      message: 'Invalid Google authentication token',
+      error: error.message,
+    });
   }
 };
 

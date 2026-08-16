@@ -6,6 +6,7 @@ const { protect } = require('../middleware/auth');
 
 router.post('/register', registerValidator, register);
 router.post('/login', loginValidator, login);
+router.post('/google', authController.googleAuth);
 router.post('/refresh', refreshToken);
 router.post('/logout', logout);
 
